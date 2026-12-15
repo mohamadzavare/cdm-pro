@@ -60,6 +60,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // Magnet links and .torrent files opened from other apps.
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val data = intent.data
+            when {
+                data?.scheme == "magnet" -> (application as App).pendingUrl.value = data.toString()
+                data != null && (intent.type == "application/x-bittorrent" ||
+                    data.toString().endsWith(".torrent", true)) ->
+                    (application as App).pendingTorrentUri.value = data.toString()
+            }
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
                 Probe.extractUrl(text)?.let { url ->
