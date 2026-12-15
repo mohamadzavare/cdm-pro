@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Link
@@ -113,12 +115,87 @@ fun AddScreen(nav: NavController) {
     var wifiOnlyChoice by remember { mutableStateOf<Boolean?>(null) }
     var adding by remember { mutableStateOf(false) }
     var clipboardDismissed by remember { mutableStateOf(false) }
+    var torrentBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var torrentInfoText by remember { mutableStateOf<String?>(null) }
+    val txtPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use {
+                        it.readBytes().toString(Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            if (!text.isNullOrBlank()) {
+                url = text.lines().map { it.trim() }
+                    .filter { Probe.isProbablyUrl(it) || it.startsWith("magnet:") }
+                    .joinToString("\n")
+                Toast.makeText(context, "لینک‌ها از فایل خوانده شد", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "لینکی در فایل پیدا نشد", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val torrentPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
+            }
+            if (bytes != null) {
+                runCatching {
+                    val info = com.cdm.pro.engine.TorrentParser.parse(bytes)
+                    torrentBytes = bytes
+                    fileName = info.name
+                    nameTouched = true
+                    torrentInfoText =
+                        "تورنت • ${formatBytes(info.totalSize)} • ${faNum(info.files.size)} فایل"
+                    url = "magnet:?xt=urn:btih:" + info.infoHashHex
+                }.onFailure {
+                    Toast.makeText(context, "فایل تورنت معتبر نیست", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val wifiOnly = wifiOnlyChoice ?: settings.wifiOnly
     val trimmedUrl = url.trim()
-    val urlValid = Probe.isProbablyUrl(trimmedUrl)
+    val batchUrls = remember(url) {
+        url.lines().map { it.trim() }
+            .filter { Probe.isProbablyUrl(it) || it.startsWith("magnet:") }
+    }
+    val isMagnet = trimmedUrl.startsWith("magnet:")
+    val isHls = trimmedUrl.substringBefore('?').endsWith(".m3u8", true)
+    val urlValid = Probe.isProbablyUrl(trimmedUrl) || isMagnet || batchUrls.size > 1
+    var hlsVariants by remember { mutableStateOf<List<com.cdm.pro.engine.HlsVariant>>(emptyList()) }
+    var hlsVariantUrl by remember { mutableStateOf<String?>(null) }
 
     // A link shared into the app (or handed over from the browser tab).
+    LaunchedEffect(Unit) {
+        app.pendingTorrentUri.collect { pending ->
+            if (!pending.isNullOrBlank()) {
+                app.pendingTorrentUri.value = null
+                runCatching {
+                    val bytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(android.net.Uri.parse(pending))
+                            ?.use { it.readBytes() }
+                    }
+                    if (bytes != null) {
+                        torrentBytes = bytes
+                        val info = com.cdm.pro.engine.TorrentParser.parse(bytes)
+                        fileName = info.name
+                        torrentInfoText = "تورنت • ${formatBytes(info.totalSize)} • ${faNum(info.files.size)} فایل"
+                        url = "magnet:?xt=urn:btih:" + info.infoHashHex
+                    }
+                }
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         app.pendingUrl.collect { pending ->
             if (!pending.isNullOrBlank()) {
@@ -149,10 +226,29 @@ fun AddScreen(nav: NavController) {
             }
             return@LaunchedEffect
         }
+        if (target.startsWith("magnet:")) {
+            probing = false
+            val info = com.cdm.pro.engine.TorrentParser.parseMagnet(target)
+            if (!nameTouched) fileName = info?.displayName ?: "تورنت"
+            torrentInfoText = "لینک مگنت • اطلاعات فایل بعد از اتصال به همتاها مشخص می‌شود"
+            return@LaunchedEffect
+        }
         delay(600)
         probing = true
         probeError = null
         try {
+            if (target.substringBefore('?').endsWith(".m3u8", true)) {
+                val playlist = com.cdm.pro.engine.HlsDownloader(app.httpClient).fetchPlaylist(target)
+                if (url.trim() != target) return@LaunchedEffect
+                probing = false
+                hlsVariants = playlist.variants
+                if (!nameTouched) {
+                    fileName = Probe.fileNameFromUrl(target)
+                        .removeSuffix(".m3u8").removeSuffix(".M3U8") + ".ts"
+                }
+                probe = ProbeResult(-1, false, fileName, "video/MP2T")
+                return@LaunchedEffect
+            }
             val result = withContext(Dispatchers.IO) { Probe.probe(app.httpClient, target) }
             if (url.trim() != target) return@LaunchedEffect
             probing = false
@@ -200,15 +296,27 @@ fun AddScreen(nav: NavController) {
         adding = true
         scope.launch {
             try {
+                if (batchUrls.size > 1) {
+                    val (added, skipped) = app.controller.addBatch(batchUrls, parts, wifiOnly)
+                    Toast.makeText(
+                        context,
+                        "${faNum(added)} لینک به صف اضافه شد" +
+                            if (skipped > 0) " • ${faNum(skipped)} تکراری رد شد" else "",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    if (!nav.popBackStack("home", false)) nav.navigate("home") { launchSingleTop = true }
+                    return@launch
+                }
                 val sched = if (scheduleEnabled) scheduledAt else null
                 val id = app.controller.addDownload(
-                    url = trimmedUrl,
+                    url = hlsVariantUrl ?: trimmedUrl,
                     fileName = fileName.trim().ifBlank { null },
                     parts = parts,
                     speedLimit = 0,
                     probe = probe,
                     scheduledAt = sched,
                     wifiOnly = wifiOnly,
+                    torrentBytes = torrentBytes,
                 )
                 // A future schedule is honoured even on the primary button;
                 // requestStart() would ignore it, so only start when due.
@@ -308,7 +416,7 @@ fun AddScreen(nav: NavController) {
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        "https://example.com/file.zip",
+                        "لینک فایل، مگنت یا چند لینک…",
                         color = CdmColors.TextSecondary,
                         style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
                     )
@@ -336,7 +444,9 @@ fun AddScreen(nav: NavController) {
                         }
                     }
                 },
-                singleLine = true,
+                singleLine = false,
+                minLines = 1,
+                maxLines = 5,
                 isError = url.isNotBlank() && !urlValid,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
@@ -371,7 +481,7 @@ fun AddScreen(nav: NavController) {
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "لینک معتبر نیست؛ لینک باید با http یا https شروع شود",
+                    "لینک معتبر نیست؛ لینک http، مگنت یا چند لینک در خط‌های جدا وارد کن",
                     color = CdmColors.Danger,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -569,6 +679,48 @@ fun AddScreen(nav: NavController) {
                             style = MaterialTheme.typography.titleSmall,
                         )
                     }
+                }
+            }
+        }
+
+        // Batch / torrent import + HLS quality + torrent info
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) {
+                SecondaryButton("وارد کردن فایل لینک‌ها") { txtPicker.launch("text/plain") }
+            }
+            Box(Modifier.weight(1f)) {
+                SecondaryButton("باز کردن فایل تورنت") { torrentPicker.launch("*/*") }
+            }
+        }
+        if (batchUrls.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "${faNum(batchUrls.size)} لینک شناسایی شد؛ همه با هم به صف می‌روند و تکراری‌ها رد می‌شوند",
+                color = accent.primary, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        torrentInfoText?.let { info ->
+            if (isMagnet) {
+                Spacer(Modifier.height(10.dp))
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Text(info, style = MaterialTheme.typography.bodyMedium)
+                    if (fileName.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(fileName, style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+            }
+        }
+        if (isHls && hlsVariants.isNotEmpty()) {
+            SectionTitle("کیفیت ویدیو", "یکی را انتخاب کن؛ پیش‌فرض بالاترین کیفیت است")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                hlsVariants.forEach { v ->
+                    FilterChip(
+                        label = v.label,
+                        selected = hlsVariantUrl == v.url,
+                        onClick = { hlsVariantUrl = v.url },
+                    )
                 }
             }
         }
