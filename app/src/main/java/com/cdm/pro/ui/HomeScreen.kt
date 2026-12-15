@@ -1,5 +1,7 @@
 package com.cdm.pro.ui
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.StatFs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +54,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +77,9 @@ import com.cdm.pro.App
 import com.cdm.pro.data.Category
 import com.cdm.pro.data.DownloadEntity
 import com.cdm.pro.data.Status
+import com.cdm.pro.data.AppSettings
 import com.cdm.pro.engine.LiveProgress
+import com.cdm.pro.engine.Probe
 import com.cdm.pro.ui.theme.CdmColors
 import com.cdm.pro.ui.theme.LocalAccent
 import kotlinx.coroutines.launch
@@ -92,6 +98,31 @@ fun HomeScreen(nav: NavController) {
     var filter by remember { mutableStateOf(HomeFilter.ALL) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    val settings by app.prefs.settings.collectAsState(initial = AppSettings())
+    val scope = rememberCoroutineScope()
+    var clipboardLink by remember { mutableStateOf<String?>(null) }
+    var clipboardDismissed by remember { mutableStateOf<String?>(null) }
+    // Clipboard catcher: checked whenever the app comes to the foreground.
+    // Android 10+ only allows clipboard reads while the app is focused.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, settings.clipboardCatcher) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && settings.clipboardCatcher) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val text = runCatching {
+                    cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                }.getOrDefault("")
+                val link = when {
+                    text.trim().startsWith("magnet:") -> text.trim()
+                    else -> Probe.extractUrl(text)
+                }
+                if (link != null && downloads.none { it.url == link }) clipboardLink = link
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val active = downloads.filter { it.isActive }
     val completed = downloads.filter { it.statusEnum == Status.COMPLETED }
@@ -136,13 +167,57 @@ fun HomeScreen(nav: NavController) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("CDM Pro", style = MaterialTheme.typography.headlineSmall)
                             Spacer(Modifier.width(8.dp))
-                            SmallChip("نسخه ۲٫۳", filled = true)
+                            SmallChip("نسخه ۳٫۱", filled = true)
                         }
                         Text("دانلود منیجر حرفه‌ای", color = CdmColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     CircleIconButton(Icons.Filled.Search, "جستجو", onClick = { searchOpen = !searchOpen })
                     Spacer(Modifier.width(10.dp))
                     CircleIconButton(Icons.Filled.Notifications, "اعلان‌ها", onClick = { nav.navigate("settings") })
+                }
+
+                val clip = clipboardLink
+                if (clip != null && clip != clipboardDismissed) {
+                    Spacer(Modifier.height(14.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = accent.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("لینک در حافظه پیدا شد", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Icon(
+                                    Icons.Filled.Close, contentDescription = "بستن",
+                                    tint = CdmColors.TextSecondary,
+                                    modifier = Modifier.clickable { clipboardDismissed = clip },
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                clip, color = CdmColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row {
+                                PrimaryButton("دانلود با CDM", modifier = Modifier.weight(1f)) {
+                                    clipboardDismissed = clip
+                                    scope.launch {
+                                        val id = app.controller.addDownload(
+                                            url = clip, fileName = null,
+                                            parts = settings.defaultParts, wifiOnly = settings.wifiOnly,
+                                        )
+                                        app.controller.requestStart(id)
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                SecondaryButton("ویرایش", modifier = Modifier.weight(1f)) {
+                                    clipboardDismissed = clip
+                                    app.pendingUrl.value = clip
+                                    nav.navigate("add")
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (searchOpen) {
