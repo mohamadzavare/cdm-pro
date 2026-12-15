@@ -87,6 +87,11 @@ data class DownloadEntity(
     val scheduledAt: Long? = null,
     val wifiOnly: Boolean = false,
     val error: String? = null,
+    /** http | hls | torrent */
+    val kind: String = "http",
+    val infoHash: String? = null,
+    val peers: Int = 0,
+    val seeds: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val completedAt: Long? = null,
 ) {
@@ -153,7 +158,7 @@ interface DownloadDao {
     suspend fun runningCount(): Int
 }
 
-@Database(entities = [DownloadEntity::class, PartEntity::class], version = 1, exportSchema = false)
+@Database(entities = [DownloadEntity::class, PartEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun downloads(): DownloadDao
 
