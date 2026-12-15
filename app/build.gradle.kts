@@ -13,12 +13,29 @@ android {
         applicationId = "com.cdm.pro"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.3"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 7
+        versionName = "3.1"
+    }
+
+    // ONE fixed signing key for every build (debug + release), committed in
+    // keystore/cdm-pro.jks, so updates always install over the previous
+    // version. NEVER replace or lose this keystore.
+    signingConfigs {
+        create("cdmpro") {
+            storeFile = file("../keystore/cdm-pro.jks")
+            storePassword = (project.findProperty("CDM_STORE_PASSWORD") as String?) ?: "cdmpro123"
+            keyAlias = (project.findProperty("CDM_KEY_ALIAS") as String?) ?: "cdmpro"
+            keyPassword = (project.findProperty("CDM_KEY_PASSWORD") as String?) ?: "cdmpro123"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("cdmpro")
+        }
         release {
+            signingConfig = signingConfigs.getByName("cdmpro")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -32,6 +49,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
@@ -58,5 +76,9 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // BitTorrent engine (libtorrent via jlibtorrent, arm64 + arm native libs)
+    implementation("com.frostwire:jlibtorrent:1.2.0.18")
+    implementation("com.frostwire:jlibtorrent-android-arm64:1.2.0.18")
+    implementation("com.frostwire:jlibtorrent-android-arm:1.2.0.18")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
