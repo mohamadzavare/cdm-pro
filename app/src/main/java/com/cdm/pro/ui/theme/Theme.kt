@@ -64,22 +64,27 @@ val Vazirmatn = FontFamily(
 
 private fun cdmTypography(): Typography {
     val base = Typography()
-    fun style(s: TextStyle, size: Int, weight: FontWeight = FontWeight.Normal) =
-        s.copy(fontFamily = Vazirmatn, fontSize = size.sp, fontWeight = weight)
+    fun style(s: TextStyle, size: Int, weight: FontWeight = FontWeight.Medium) =
+        s.copy(
+            fontFamily = Vazirmatn,
+            fontSize = size.sp,
+            fontWeight = weight,
+            lineHeight = (size * 1.55f).sp,
+        )
     return Typography(
-        displayLarge = style(base.displayLarge, 44, FontWeight.Bold),
-        headlineLarge = style(base.headlineLarge, 30, FontWeight.Bold),
-        headlineMedium = style(base.headlineMedium, 24, FontWeight.Bold),
-        headlineSmall = style(base.headlineSmall, 20, FontWeight.Bold),
-        titleLarge = style(base.titleLarge, 19, FontWeight.Bold),
-        titleMedium = style(base.titleMedium, 16, FontWeight.Bold),
-        titleSmall = style(base.titleSmall, 14, FontWeight.Bold),
-        bodyLarge = style(base.bodyLarge, 16),
-        bodyMedium = style(base.bodyMedium, 14),
-        bodySmall = style(base.bodySmall, 12),
-        labelLarge = style(base.labelLarge, 14, FontWeight.Bold),
-        labelMedium = style(base.labelMedium, 12, FontWeight.Bold),
-        labelSmall = style(base.labelSmall, 11),
+        displayLarge = style(base.displayLarge, 52, FontWeight.ExtraBold),
+        headlineLarge = style(base.headlineLarge, 34, FontWeight.ExtraBold),
+        headlineMedium = style(base.headlineMedium, 27, FontWeight.ExtraBold),
+        headlineSmall = style(base.headlineSmall, 22, FontWeight.ExtraBold),
+        titleLarge = style(base.titleLarge, 21, FontWeight.ExtraBold),
+        titleMedium = style(base.titleMedium, 18, FontWeight.Bold),
+        titleSmall = style(base.titleSmall, 15, FontWeight.Bold),
+        bodyLarge = style(base.bodyLarge, 17, FontWeight.Medium),
+        bodyMedium = style(base.bodyMedium, 15, FontWeight.Medium),
+        bodySmall = style(base.bodySmall, 13, FontWeight.Medium),
+        labelLarge = style(base.labelLarge, 15, FontWeight.Bold),
+        labelMedium = style(base.labelMedium, 13, FontWeight.Bold),
+        labelSmall = style(base.labelSmall, 12, FontWeight.Bold),
     )
 }
 
