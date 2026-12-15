@@ -8,33 +8,41 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,8 +50,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -62,7 +70,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -73,13 +88,13 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.cdm.pro.data.AppSettings
 import com.cdm.pro.data.Category
 import com.cdm.pro.engine.Probe
 import com.cdm.pro.engine.ProbeResult
 import com.cdm.pro.ui.theme.CdmColors
-import com.cdm.pro.ui.theme.LocalAccent
 import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -87,15 +102,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val PART_OPTIONS = listOf(1, 2, 4, 8, 16)
+private val PART_OPTIONS = listOf(1, 4, 8, 16)
 private const val FALLBACK_SPEED = 5L * 1024 * 1024 // 5 MB/s estimate
 
-@OptIn(ExperimentalMaterial3Api::class)
+// Silver-on-black palette of the approved concept (fixed for this screen,
+// independent of the accent chosen in settings).
+private val SilverBright = Color(0xFFF4F6F8)
+private val SilverPrimary = Color(0xFFC7CED8)
+private val SilverDeep = Color(0xFF7E8894)
+private val OnSilver = Color(0xFF14171C)
+private val SilverBorder = Color(0xFF343B46)
+private val FieldBackground = Color(0xFF101216)
+private val ThinDivider = Color(0xFF22272F)
+private val SilverGradient = Brush.linearGradient(listOf(SilverBright, SilverPrimary, SilverDeep))
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddScreen(nav: NavController) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as com.cdm.pro.App }
-    val accent = LocalAccent.current
     val scope = rememberCoroutineScope()
     val settings by app.prefs.settings.collectAsState(initial = AppSettings())
     val liveMap by app.controller.live.collectAsState()
@@ -340,49 +365,72 @@ fun AddScreen(nav: NavController) {
         }
     }
 
-    Column(
+    // Values shown in the clean info rows (derived only; no new state).
+    val p = probe
+    val category = Category.of(fileName.ifBlank { p?.fileName ?: "" }, p?.mimeType)
+    val extension = fileName.ifBlank { p?.fileName ?: "" }
+        .substringAfterLast('.', "")
+        .takeIf { it.length in 2..5 && it.all { c -> c.isLetterOrDigit() } }
+    val aggregateSpeed = liveMap.values.sumOf { it.speed }
+    val etaSpeed = if (aggregateSpeed > 0) aggregateSpeed else FALLBACK_SPEED
+    val scheduledInFuture = scheduleEnabled &&
+        (scheduledAt ?: 0L) > System.currentTimeMillis()
+    val nameFocus = remember { FocusRequester() }
+
+    Box(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 16.dp, bottom = 110.dp)
+            .background(CdmColors.Background)
     ) {
-        // Header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "بازگشت", onClick = { nav.popBackStack() })
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("افزودن دانلود", style = MaterialTheme.typography.headlineSmall)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 168.dp)
+        ) {
+            // Header: back + title
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { nav.popBackStack() },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "بازگشت",
+                        tint = SilverBright,
+                        modifier = Modifier.size(27.dp),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    "لینک فایل را وارد کنید تا اطلاعاتش دریافت شود",
-                    color = CdmColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    "افزودن دانلود",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
                 )
             }
-        }
 
-        Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(26.dp))
 
-        // Clipboard link banner
-        if (url.isBlank() && clipboardUrl != null && !clipboardDismissed) {
-            GlassCard(Modifier.fillMaxWidth(), onClick = { url = clipboardUrl }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(accent.gradient),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.ContentPaste,
-                            contentDescription = null,
-                            tint = accent.onPrimary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
+            // Clipboard link banner (minimal outline row)
+            if (url.isBlank() && clipboardUrl != null && !clipboardDismissed) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, SilverBorder, RoundedCornerShape(16.dp))
+                        .clickable { url = clipboardUrl }
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.ContentPaste,
+                        contentDescription = null,
+                        tint = SilverPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("لینک در حافظه پیدا شد", style = MaterialTheme.typography.titleSmall)
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -396,451 +444,529 @@ fun AddScreen(nav: NavController) {
                             )
                         }
                     }
-                    IconButton(onClick = { clipboardDismissed = true }) {
+                    IconButton(
+                        onClick = { clipboardDismissed = true },
+                        modifier = Modifier.size(38.dp),
+                    ) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = "بستن",
                             tint = CdmColors.TextSecondary,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
+                Spacer(Modifier.height(20.dp))
             }
-            Spacer(Modifier.height(14.dp))
-        }
 
-        // URL field (LTR)
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            OutlinedTextField(
+            // Link field: label + single-line LTR field (paste / clear)
+            FieldLabel("لینک دانلود")
+            Spacer(Modifier.height(9.dp))
+            LtrPillField(
                 value = url,
                 onValueChange = { url = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text(
-                        "لینک فایل، مگنت یا چند لینک…",
-                        color = CdmColors.TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
-                    )
-                },
-                leadingIcon = {
-                    Icon(Icons.Filled.Link, contentDescription = null, tint = accent.primary)
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (url.isNotEmpty()) {
-                            IconButton(onClick = { url = "" }) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = "پاک کردن",
-                                    tint = CdmColors.TextSecondary,
-                                )
-                            }
-                        }
-                        IconButton(onClick = { pasteFromClipboard() }) {
-                            Icon(
-                                Icons.Filled.ContentPaste,
-                                contentDescription = "چسباندن از حافظه",
-                                tint = accent.primary,
-                            )
-                        }
-                    }
-                },
-                singleLine = false,
-                minLines = 1,
-                maxLines = 5,
+                placeholder = "https://example.com/file.mp4",
+                shape = RoundedCornerShape(16.dp),
                 isError = url.isNotBlank() && !urlValid,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done,
                 ),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    textDirection = TextDirection.Ltr,
-                    textAlign = TextAlign.Start,
-                ),
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = CdmColors.TextPrimary,
-                    unfocusedTextColor = CdmColors.TextPrimary,
-                    focusedContainerColor = Color(0xFF141922),
-                    unfocusedContainerColor = Color(0xFF141922),
-                    focusedBorderColor = accent.primary,
-                    unfocusedBorderColor = CdmColors.CardBorder,
-                    errorBorderColor = CdmColors.Danger,
-                    errorContainerColor = Color(0xFF141922),
-                    cursorColor = accent.bright,
-                ),
-            )
-        }
-        if (url.isNotBlank() && !urlValid) {
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.WarningAmber,
-                    contentDescription = null,
-                    tint = CdmColors.Danger,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "لینک معتبر نیست؛ لینک http، مگنت یا چند لینک در خط‌های جدا وارد کن",
-                    color = CdmColors.Danger,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        // Probe result / loading / failure
-        if (urlValid) {
-            Spacer(Modifier.height(16.dp))
-            GlassCard(Modifier.fillMaxWidth()) {
-                when {
-                    probing -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            color = accent.primary,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(26.dp),
+                trailing = {
+                    IconButton(
+                        onClick = { pasteFromClipboard() },
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentPaste,
+                            contentDescription = "چسباندن از حافظه",
+                            tint = SilverPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Spacer(Modifier.width(14.dp))
-                        Column {
-                            Text("در حال دریافت اطلاعات فایل…", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "حجم و نام فایل از سرور خوانده می‌شود",
-                                color = CdmColors.TextSecondary,
-                                style = MaterialTheme.typography.bodySmall,
+                    }
+                    if (url.isNotEmpty()) {
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color(0xFF23272F))
+                                .clickable { url = "" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "پاک کردن",
+                                tint = SilverPrimary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
+                        Spacer(Modifier.width(4.dp))
                     }
+                },
+            )
+            if (url.isNotBlank() && !urlValid) {
+                Spacer(Modifier.height(8.dp))
+                WarningLine(
+                    "لینک معتبر نیست؛ لینک http، مگنت یا چند لینک در خط‌های جدا وارد کن",
+                    CdmColors.Danger,
+                )
+            }
+            if (batchUrls.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "${faNum(batchUrls.size)} لینک شناسایی شد؛ همه با هم به صف می‌روند و تکراری‌ها رد می‌شوند",
+                    color = SilverPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
 
-                    probe != null -> {
-                        val p = probe!!
-                        val category = Category.of(fileName.ifBlank { p.fileName }, p.mimeType)
-                        val aggregateSpeed = liveMap.values.sumOf { it.speed }
-                        val etaSpeed = if (aggregateSpeed > 0) aggregateSpeed else FALLBACK_SPEED
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                FileTile(fileName.ifBlank { p.fileName }, p.mimeType, active = true)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "نام فایل",
-                                        color = CdmColors.TextSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        OutlinedTextField(
-                                            value = fileName,
-                                            onValueChange = {
-                                                fileName = it
-                                                nameTouched = true
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            singleLine = true,
-                                            placeholder = {
-                                                Text(p.fileName, color = CdmColors.TextSecondary)
-                                            },
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                textDirection = TextDirection.Ltr,
-                                                textAlign = TextAlign.Start,
-                                            ),
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedTextColor = CdmColors.TextPrimary,
-                                                unfocusedTextColor = CdmColors.TextPrimary,
-                                                focusedContainerColor = Color(0xFF141922),
-                                                unfocusedContainerColor = Color(0xFF141922),
-                                                focusedBorderColor = accent.primary,
-                                                unfocusedBorderColor = CdmColors.CardBorder,
-                                                cursorColor = accent.bright,
-                                            ),
+            // File name + info rows (single download; batch goes straight to queue)
+            if (batchUrls.size <= 1) {
+                Spacer(Modifier.height(22.dp))
+                FieldLabel("نام فایل")
+                Spacer(Modifier.height(9.dp))
+                LtrPillField(
+                    value = fileName,
+                    onValueChange = {
+                        fileName = it
+                        nameTouched = true
+                    },
+                    placeholder = "نام فایل پس از بررسی لینک",
+                    shape = RoundedCornerShape(50),
+                    isError = false,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    focusRequester = nameFocus,
+                    trailing = {
+                        IconButton(
+                            onClick = { nameFocus.requestFocus() },
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = "ویرایش نام فایل",
+                                tint = SilverPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    },
+                )
+
+                Spacer(Modifier.height(28.dp))
+                Text(
+                    "اطلاعات فایل",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (probing) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            color = SilverPrimary,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "در حال دریافت اطلاعات فایل…",
+                            color = CdmColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                InfoLine(
+                    icon = Icons.Outlined.Description,
+                    label = "حجم فایل",
+                    value = when {
+                        p != null && p.totalBytes > 0 -> formatBytes(p.totalBytes)
+                        p != null || isMagnet -> "نامشخص"
+                        else -> "—"
+                    },
+                )
+                InfoLine(
+                    icon = Icons.AutoMirrored.Outlined.InsertDriveFile,
+                    label = "نوع فایل",
+                    value = when {
+                        isMagnet -> "تورنت"
+                        fileName.isBlank() && p == null -> "—"
+                        extension != null -> "${Category.label(category)} • ${extension.uppercase()}"
+                        p?.mimeType != null -> p.mimeType
+                        else -> Category.label(category)
+                    },
+                )
+                InfoLine(
+                    icon = Icons.Outlined.RestartAlt,
+                    label = "ادامه‌پذیر",
+                    value = when {
+                        p == null || isHls -> if (isMagnet || isHls) "نامشخص" else "—"
+                        p.supportsRange -> "بله"
+                        else -> "خیر"
+                    },
+                    valueColor = when {
+                        p != null && !isHls && p.supportsRange -> CdmColors.Success
+                        p != null && !isHls && !p.supportsRange -> CdmColors.Warning
+                        else -> CdmColors.TextPrimary
+                    },
+                )
+                InfoLine(
+                    icon = Icons.Outlined.AccessTime,
+                    label = "زمان تخمینی",
+                    value = if (p != null && p.totalBytes > 0) {
+                        val eta = formatDuration(p.totalBytes / etaSpeed)
+                        if (aggregateSpeed > 0) "$eta با سرعت فعلی" else "$eta (تخمینی)"
+                    } else if (p != null || isMagnet) "نامشخص" else "—",
+                )
+                InfoLine(
+                    icon = Icons.Outlined.FolderOpen,
+                    label = "محل ذخیره",
+                    value = if (settings.autoCategorize && (fileName.isNotBlank() || p != null)) {
+                        "${settings.saveFolder}/${Category.folder(category)}"
+                    } else settings.saveFolder,
+                    valueLtr = true,
+                    showDivider = false,
+                )
+
+                if (p != null && !p.supportsRange && !isHls && !isMagnet) {
+                    Spacer(Modifier.height(10.dp))
+                    WarningLine(
+                        "سرور از دانلود چندبخشی پشتیبانی نمی‌کند؛ دانلود تک‌بخشی انجام می‌شود و با قطع شدن، از ابتدا شروع می‌شود",
+                        CdmColors.Warning,
+                    )
+                }
+                if (probeError != null) {
+                    Spacer(Modifier.height(10.dp))
+                    WarningLine(
+                        "اطلاعات فایل از سرور دریافت نشد ($probeError)؛ باز هم می‌توانید دانلود را شروع کنید",
+                        CdmColors.Warning,
+                    )
+                }
+                torrentInfoText?.let { info ->
+                    if (isMagnet) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            info,
+                            color = CdmColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+
+                // HLS quality selection
+                if (isHls && hlsVariants.isNotEmpty()) {
+                    Spacer(Modifier.height(26.dp))
+                    Text(
+                        "کیفیت ویدیو",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "یکی را انتخاب کن؛ پیش‌فرض بالاترین کیفیت است",
+                        color = CdmColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        hlsVariants.forEach { v ->
+                            val selected = hlsVariantUrl == v.url
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) SilverGradient
+                                        else Brush.linearGradient(
+                                            listOf(Color.Transparent, Color.Transparent)
                                         )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SmallChip(Category.label(category), filled = true)
-                                SmallChip(
-                                    if (p.totalBytes > 0) formatBytes(p.totalBytes) else "حجم نامشخص"
-                                )
-                                SmallChip(
-                                    if (p.supportsRange) "ادامه‌پذیر" else "ادامه‌پذیر نیست",
-                                    filled = p.supportsRange,
-                                )
-                            }
-                            if (!p.supportsRange) {
-                                Spacer(Modifier.height(10.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Filled.WarningAmber,
-                                        contentDescription = null,
-                                        tint = CdmColors.Warning,
-                                        modifier = Modifier.size(16.dp),
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "سرور از دانلود چندبخشی پشتیبانی نمی‌کند؛ دانلود تک‌بخشی انجام می‌شود و با قطع شدن، از ابتدا شروع می‌شود",
-                                        color = CdmColors.Warning,
-                                        style = MaterialTheme.typography.bodySmall,
+                                    .border(
+                                        1.dp,
+                                        if (selected) Color.Transparent else SilverBorder,
+                                        RoundedCornerShape(50),
                                     )
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            InfoRow("حجم فایل", formatBytes(p.totalBytes))
-                            HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
-                            InfoRow(
-                                "نوع فایل",
-                                p.mimeType ?: Category.label(category),
-                            )
-                            HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
-                            InfoRow(
-                                "زمان تقریبی دانلود",
-                                if (p.totalBytes > 0) {
-                                    val eta = formatDuration(p.totalBytes / etaSpeed)
-                                    if (aggregateSpeed > 0) "$eta با سرعت فعلی" else "$eta (تخمینی)"
-                                } else "نامشخص",
-                            )
-                            HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .clickable { hlsVariantUrl = v.url }
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
                             ) {
-                                Icon(
-                                    Icons.Filled.Folder,
-                                    contentDescription = null,
-                                    tint = accent.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "محل ذخیره",
-                                    color = CdmColors.TextSecondary,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    if (settings.autoCategorize) {
-                                        "${settings.saveFolder}/${Category.folder(category)}"
-                                    } else settings.saveFolder,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    v.label,
+                                    color = if (selected) OnSilver else CdmColors.TextPrimary,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
                         }
                     }
+                }
+            }
 
-                    probeError != null -> Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            FileTile(fileName.ifBlank { "download.bin" }, null)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        fileName.ifBlank { Probe.fileNameFromUrl(trimmedUrl) },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+            // Parallel parts: ×۱ ×۴ ×۸ ×۱۶ (×۱۶ locked without turbo)
+            Spacer(Modifier.height(28.dp))
+            Text(
+                "انتخاب بخش‌های موازی",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PART_OPTIONS.forEach { option ->
+                    val locked = option == 16 && !settings.turbo
+                    val selected = parts == option
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .alpha(if (locked) 0.45f else 1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) SilverGradient
+                                else Brush.linearGradient(
+                                    listOf(Color.Transparent, Color.Transparent)
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) Color.Transparent else SilverBorder,
+                                RoundedCornerShape(50),
+                            )
+                            .clickable {
+                                if (!locked) {
+                                    parts = option
+                                    partsTouched = true
                                 }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides LayoutDirection.Ltr
+                            ) {
                                 Text(
-                                    "حجم فایل نامشخص",
-                                    color = CdmColors.TextSecondary,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    "×${faNum(option)}",
+                                    color = if (selected) OnSilver else CdmColors.TextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            if (locked) {
+                                Spacer(Modifier.width(5.dp))
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = "نیازمند حالت توربو",
+                                    tint = SilverPrimary,
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Filled.WarningAmber,
-                                contentDescription = null,
-                                tint = CdmColors.Warning,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "اطلاعات فایل از سرور دریافت نشد ($probeError)؛ باز هم می‌توانید دانلود را شروع کنید",
-                                color = CdmColors.Warning,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-
-                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = accent.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "لینک آماده است",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
                     }
                 }
             }
-        }
-
-        // Batch / torrent import + HLS quality + torrent info
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) {
-                SecondaryButton("وارد کردن فایل لینک‌ها") { txtPicker.launch("text/plain") }
-            }
-            Box(Modifier.weight(1f)) {
-                SecondaryButton("باز کردن فایل تورنت") { torrentPicker.launch("*/*") }
-            }
-        }
-        if (batchUrls.size > 1) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "${faNum(batchUrls.size)} لینک شناسایی شد؛ همه با هم به صف می‌روند و تکراری‌ها رد می‌شوند",
-                color = accent.primary, style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        torrentInfoText?.let { info ->
-            if (isMagnet) {
+            if (!settings.turbo) {
                 Spacer(Modifier.height(10.dp))
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Text(info, style = MaterialTheme.typography.bodyMedium)
-                    if (fileName.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(fileName, style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = CdmColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "حالت توربو خاموش است و حداکثر ${faNum(8)} بخش فعال می‌شود؛ برای ${faNum(16)} بخش، توربو را از تنظیمات روشن کنید",
+                        color = CdmColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            // Schedule + Wi-Fi-only switches
+            Spacer(Modifier.height(24.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "زمان‌بندی شروع",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (scheduleEnabled && scheduledAt != null) {
+                        val at = scheduledAt!!
+                        Text(
+                            if (isToday(at)) "امروز ساعت ${formatClock(at)} شروع می‌شود"
+                            else "فردا ساعت ${formatClock(at)} شروع می‌شود",
+                            color = CdmColors.TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
-            }
-        }
-        if (isHls && hlsVariants.isNotEmpty()) {
-            SectionTitle("کیفیت ویدیو", "یکی را انتخاب کن؛ پیش‌فرض بالاترین کیفیت است")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                hlsVariants.forEach { v ->
-                    FilterChip(
-                        label = v.label,
-                        selected = hlsVariantUrl == v.url,
-                        onClick = { hlsVariantUrl = v.url },
-                    )
-                }
-            }
-        }
-
-        // Parallel parts
-        SectionTitle("بخش‌های موازی", "سرعت بیشتر با بخش‌های بیشتر")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PART_OPTIONS.forEach { option ->
-                val locked = option == 16 && !settings.turbo
-                Box(Modifier.alpha(if (locked) 0.45f else 1f)) {
-                    FilterChip(
-                        label = if (option == 16 && !settings.turbo) {
-                            "${faNum(option)} توربو"
-                        } else faNum(option),
-                        selected = parts == option,
-                        onClick = {
-                            if (!locked) {
-                                parts = option
-                                partsTouched = true
-                            }
-                        },
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Filled.Bolt,
-                contentDescription = null,
-                tint = if (settings.turbo) accent.primary else CdmColors.TextSecondary,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                if (settings.turbo) {
-                    "دانلود در ${faNum(parts)} بخش موازی انجام می‌شود؛ حالت توربو فعال است"
-                } else {
-                    "حالت توربو خاموش است و حداکثر ${faNum(8)} بخش فعال می‌شود؛ برای ${faNum(16)} بخش، توربو را از تنظیمات روشن کنید"
-                },
-                color = CdmColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        // Schedule + Wi-Fi options
-        SectionTitle("گزینه‌های دانلود")
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column {
-                ToggleRow(
-                    title = "زمان‌بندی شروع",
-                    desc = if (scheduleEnabled && scheduledAt != null) {
-                        val at = scheduledAt!!
-                        if (isToday(at)) "امروز ساعت ${formatClock(at)} شروع می‌شود"
-                        else "فردا ساعت ${formatClock(at)} شروع می‌شود"
-                    } else "دانلود در ساعت مشخصی شروع شود",
-                    checked = scheduleEnabled,
-                    icon = Icons.Filled.Schedule,
-                ) { enabled ->
+                SilverSwitch(checked = scheduleEnabled) { enabled ->
                     scheduleEnabled = enabled
                     if (enabled && scheduledAt == null) showTimePicker = true
                     if (!enabled) scheduledAt = null
                 }
-                if (scheduleEnabled && scheduledAt != null) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF141922))
-                            .border(1.dp, CdmColors.CardBorder, RoundedCornerShape(12.dp))
-                            .clickable { showTimePicker = true }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Filled.Schedule,
-                            contentDescription = null,
-                            tint = accent.primary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "ساعت شروع: ${formatClock(scheduledAt!!)}",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "تغییر",
-                            color = accent.primary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
+            }
+            if (scheduleEnabled) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, SilverBorder, RoundedCornerShape(14.dp))
+                        .clickable { showTimePicker = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = SilverPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (scheduledAt != null) "ساعت شروع: ${formatClock(scheduledAt!!)}"
+                        else "انتخاب ساعت شروع",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "تغییر",
+                        color = SilverPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
-                HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
-                ToggleRow(
-                    title = "فقط با وای‌فای",
-                    desc = "دانلود فقط وقتی به وای‌فای وصل هستید شروع شود",
-                    checked = wifiOnly,
-                    icon = Icons.Filled.Wifi,
-                ) { wifiOnlyChoice = it }
+                Spacer(Modifier.height(8.dp))
+            }
+            HorizontalDivider(color = ThinDivider)
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "فقط وای‌فای",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                SilverSwitch(checked = wifiOnly) { wifiOnlyChoice = it }
+            }
+
+            // Import buttons
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlineActionButton(
+                    text = "وارد کردن فایل لینک‌ها",
+                    icon = Icons.Filled.FileUpload,
+                    modifier = Modifier.weight(1f),
+                ) { txtPicker.launch("text/plain") }
+                OutlineActionButton(
+                    text = "باز کردن فایل تورنت",
+                    icon = Icons.Filled.FolderOpen,
+                    modifier = Modifier.weight(1f),
+                ) { torrentPicker.launch("*/*") }
             }
         }
 
-        Spacer(Modifier.height(26.dp))
-
-        val scheduledInFuture = scheduleEnabled &&
-            (scheduledAt ?: 0L) > System.currentTimeMillis()
-        PrimaryButton(
-            text = when {
-                adding -> "در حال افزودن…"
-                scheduledInFuture -> "زمان‌بندی دانلود"
-                else -> "شروع دانلود"
-            },
-            enabled = urlValid && !adding,
-        ) { submit(startNow = true) }
-        Spacer(Modifier.height(12.dp))
-        Box(Modifier.alpha(if (urlValid && !adding) 1f else 0.45f)) {
-            SecondaryButton("افزودن به صف") {
-                if (urlValid && !adding) submit(startNow = false)
+        // Floating glass bottom bar: queue (outline) + start (silver gradient)
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .shadow(20.dp, RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xE61B1E24), Color(0xE60D0F12))
+                    )
+                )
+                .border(
+                    1.dp,
+                    SilverPrimary.copy(alpha = 0.35f),
+                    RoundedCornerShape(28.dp),
+                )
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val actionsEnabled = urlValid && !adding
+            // افزودن به صف (minimal outline)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(54.dp)
+                    .alpha(if (actionsEnabled) 1f else 0.45f)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .border(1.dp, SilverBorder, RoundedCornerShape(50))
+                    .clickable(enabled = actionsEnabled) { submit(startNow = false) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.List,
+                        contentDescription = null,
+                        tint = SilverBright,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        "افزودن به صف",
+                        color = SilverBright,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            // شروع دانلود (silver gradient)
+            Box(
+                Modifier
+                    .weight(1.2f)
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (actionsEnabled) SilverGradient
+                        else Brush.linearGradient(
+                            listOf(Color(0xFF2A2E35), Color(0xFF2A2E35))
+                        )
+                    )
+                    .clickable(enabled = actionsEnabled) { submit(startNow = true) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (adding) {
+                        CircularProgressIndicator(
+                            color = OnSilver,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = if (actionsEnabled) OnSilver else CdmColors.TextSecondary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        when {
+                            adding -> "در حال افزودن…"
+                            scheduledInFuture -> "زمان‌بندی دانلود"
+                            else -> "شروع دانلود"
+                        },
+                        color = if (actionsEnabled) OnSilver else CdmColors.TextSecondary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -890,7 +1016,7 @@ fun AddScreen(nav: NavController) {
                     scheduleEnabled = true
                     showTimePicker = false
                 }) {
-                    Text("ثبت ساعت", color = accent.primary, fontWeight = FontWeight.Bold)
+                    Text("ثبت ساعت", color = SilverPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -902,5 +1028,228 @@ fun AddScreen(nav: NavController) {
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.ExtraBold,
+    )
+}
+
+/**
+ * Single-line LTR field with the concept's thin silver outline. While
+ * unfocused the value is drawn with an ellipsis; while focused the real
+ * editor (horizontally scrollable) is shown.
+ */
+@Composable
+private fun LtrPillField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    shape: RoundedCornerShape,
+    isError: Boolean,
+    keyboardOptions: KeyboardOptions,
+    focusRequester: FocusRequester? = null,
+    trailing: @Composable () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(
+        color = CdmColors.TextPrimary,
+        fontWeight = FontWeight.Bold,
+        textDirection = TextDirection.Ltr,
+        textAlign = TextAlign.Start,
+    )
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (focusRequester != null) Modifier.focusRequester(focusRequester)
+                    else Modifier
+                )
+                .onFocusChanged { focused = it.isFocused },
+            textStyle = textStyle,
+            keyboardOptions = keyboardOptions,
+            singleLine = true,
+            maxLines = 1,
+            cursorBrush = SolidColor(SilverBright),
+            decorationBox = { innerTextField ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(shape)
+                        .background(FieldBackground)
+                        .border(
+                            1.dp,
+                            when {
+                                isError -> CdmColors.Danger
+                                focused -> SilverPrimary.copy(alpha = 0.85f)
+                                else -> SilverBorder
+                            },
+                            shape,
+                        )
+                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.alpha(if (focused) 1f else 0f)) {
+                            innerTextField()
+                        }
+                        if (!focused) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    placeholder,
+                                    color = CdmColors.TextSecondary,
+                                    style = textStyle.copy(
+                                        color = CdmColors.TextSecondary,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text(
+                                    value.lineSequence().firstOrNull().orEmpty(),
+                                    color = CdmColors.TextPrimary,
+                                    style = textStyle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                    trailing()
+                }
+            },
+        )
+    }
+}
+
+/** Clean info row: small icon + label, value at the far end, thin divider. */
+@Composable
+private fun InfoLine(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    valueColor: Color = CdmColors.TextPrimary,
+    valueLtr: Boolean = false,
+    showDivider: Boolean = true,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = SilverPrimary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        if (valueLtr) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    value,
+                    color = valueColor,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Text(
+                value,
+                color = valueColor,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    if (showDivider) HorizontalDivider(color = ThinDivider)
+}
+
+@Composable
+private fun WarningLine(text: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Icons.Filled.WarningAmber,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text,
+            color = color,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun SilverSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = OnSilver,
+            checkedTrackColor = SilverPrimary,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = Color(0xFF9AA5B5),
+            uncheckedTrackColor = Color(0xFF2A2E35),
+            uncheckedBorderColor = Color.Transparent,
+        ),
+    )
+}
+
+@Composable
+private fun OutlineActionButton(
+    text: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(50))
+            .border(1.dp, SilverBorder, RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = SilverPrimary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
