@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CDM Pro</string>
+    <string name="channel_downloading">دانلودهای فعال</string>
+    <string name="channel_completed">دانلودهای کامل‌شده</string>
+    <string name="notif_summary">%1$d در حال دانلود • %2$s</string>
+    <string name="notif_completed_title">دانلود کامل شد</string>
+    <string name="notif_failed_title">دانلود ناموفق بود</string>
+    <string name="waiting_wifi">در انتظار وای‌فای</string>
+    <string name="pause">توقف</string>
+    <string name="resume">ادامه</string>
+    <string name="cancel">لغو</string>
+</resources>
