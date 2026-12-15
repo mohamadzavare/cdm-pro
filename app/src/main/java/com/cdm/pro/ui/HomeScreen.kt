@@ -167,7 +167,7 @@ fun HomeScreen(nav: NavController) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("CDM Pro", style = MaterialTheme.typography.headlineSmall)
                             Spacer(Modifier.width(8.dp))
-                            SmallChip("نسخه ۳٫۱", filled = true)
+                            SmallChip("نسخه ۳٫۲", filled = true)
                         }
                         Text("دانلود منیجر حرفه‌ای", color = CdmColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
