@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +46,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -218,7 +222,8 @@ fun BrowserScreen(nav: NavController) {
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var detected by remember { mutableStateOf<List<DetectedFile>>(emptyList()) }
-    var panelOpen by remember { mutableStateOf(true) }
+    var panelOpen by remember { mutableStateOf(false) }
+    var barDismissed by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var enqueuedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     val blockedCount by com.cdm.pro.browser.AdBlock.blockedCount.collectAsState()
@@ -277,7 +282,8 @@ fun BrowserScreen(nav: NavController) {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     if (url != null && !addressFocused) address = url
                     detected = emptyList()
-                    panelOpen = true
+                    panelOpen = false
+                    barDismissed = false
                     canGoBack = view?.canGoBack() == true
                     canGoForward = view?.canGoForward() == true
                 }
@@ -352,53 +358,23 @@ fun BrowserScreen(nav: NavController) {
     Column(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .padding(top = 14.dp, bottom = 104.dp)
+            .padding(horizontal = 10.dp)
+            .padding(top = 8.dp, bottom = 104.dp)
     ) {
-        // Header, like the approved concept.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(accent.gradient),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Download,
-                    contentDescription = null,
-                    tint = accent.onPrimary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("CDM Pro", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "مرورگر داخلی",
-                    color = CdmColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (detected.isNotEmpty()) {
-                SmallChip("فایل: ${faNum(detected.size)}", filled = true)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-
-        // Floating glass address bar: back / forward / reload, lock + URL pill, menu.
+        // Slim address bar (concept 3): back / forward / reload-stop,
+        // LTR URL pill with lock, browser menu.
         Box(
             Modifier
                 .fillMaxWidth()
-                .shadow(10.dp, RoundedCornerShape(24.dp))
-                .clip(RoundedCornerShape(24.dp))
+                .shadow(8.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF1B212C), Color(0xFF12161E), Color(0xFF0E1117))
+                        listOf(Color(0xFF1C1F24), Color(0xFF121418), Color(0xFF0B0C0F))
                     )
                 )
-                .border(1.dp, Color(0xFF2E3747), RoundedCornerShape(24.dp))
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .border(1.dp, Color(0xFF2E3238), RoundedCornerShape(20.dp))
+                .padding(horizontal = 6.dp, vertical = 6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BrowserNavButton(
@@ -413,12 +389,12 @@ fun BrowserScreen(nav: NavController) {
                 ) { webView.goForward() }
                 BrowserNavButton(
                     icon = if (loadProgress in 1..99) Icons.Filled.Close else Icons.Filled.Refresh,
-                    desc = "بارگذاری دوباره",
+                    desc = if (loadProgress in 1..99) "توقف بارگذاری" else "بارگذاری دوباره",
                     enabled = true,
                 ) {
                     if (loadProgress in 1..99) webView.stopLoading() else webView.reload()
                 }
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(2.dp))
 
                 // URL pill (LTR).
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -426,16 +402,16 @@ fun BrowserScreen(nav: NavController) {
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF232B39))
-                            .border(1.dp, Color(0xFF39445A), RoundedCornerShape(50))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .background(Color(0xFF23262C))
+                            .border(1.dp, Color(0xFF3A3F47), RoundedCornerShape(50))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             if (address.startsWith("https://")) Icons.Filled.Lock else Icons.Filled.Search,
                             contentDescription = null,
                             tint = accent.primary,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Spacer(Modifier.width(7.dp))
                         BasicTextField(
@@ -449,6 +425,7 @@ fun BrowserScreen(nav: NavController) {
                                 color = CdmColors.TextPrimary,
                                 fontSize = 13.5.sp,
                                 fontFamily = Vazirmatn,
+                                fontWeight = FontWeight.Bold,
                             ),
                             cursorBrush = SolidColor(accent.primary),
                             keyboardOptions = KeyboardOptions(
@@ -473,11 +450,12 @@ fun BrowserScreen(nav: NavController) {
                 }
 
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(38.dp)) {
                         Icon(
                             Icons.Filled.MoreVert,
                             contentDescription = "ابزار مرورگر",
                             tint = CdmColors.TextPrimary,
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -486,6 +464,7 @@ fun BrowserScreen(nav: NavController) {
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
+                                barDismissed = false
                                 panelOpen = true
                                 scanPage(webView)
                             },
@@ -560,94 +539,122 @@ fun BrowserScreen(nav: NavController) {
                     }
                 }
             }
+        }
+
+        // Thin loading progress line under the address bar (space always
+        // reserved so the page does not jump when loading starts/ends).
+        Spacer(Modifier.height(6.dp))
+        Box(Modifier.fillMaxWidth().height(2.dp)) {
             if (loadProgress in 1..99) {
                 Box(
                     Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 14.dp)
                         .fillMaxWidth(loadProgress / 100f)
-                        .height(3.dp)
+                        .height(2.dp)
                         .clip(RoundedCornerShape(50))
                         .background(accent.gradient)
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
 
-        // Web page with rounded corners.
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .shadow(8.dp, RoundedCornerShape(22.dp))
-                .clip(RoundedCornerShape(22.dp))
-                .border(1.dp, CdmColors.CardBorder, RoundedCornerShape(22.dp))
-        ) {
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-
-        // Bottom glass panel: files found on this page.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .shadow(12.dp, RoundedCornerShape(26.dp))
-                .clip(RoundedCornerShape(26.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF202633), Color(0xFF141922), Color(0xFF0E1117))
-                    )
-                )
-                .border(1.dp, Color(0xFF333E52), RoundedCornerShape(26.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { panelOpen = !panelOpen },
-                ) {
-                    Icon(
-                        Icons.Filled.Download,
-                        contentDescription = null,
-                        tint = accent.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "فایل‌های پیدا شده در صفحه",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SmallChip(faNum(detected.size), filled = detected.isNotEmpty())
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (panelOpen) "بستن" else "باز کردن",
-                        color = CdmColors.TextSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-
-                if (panelOpen) {
-                    Spacer(Modifier.height(10.dp))
-                    if (detected.isEmpty()) {
-                        Text(
-                            if (loadProgress in 1..99) {
-                                "در حال بارگذاری صفحه و جستجوی فایل…"
-                            } else {
-                                "هنوز فایلی در این صفحه پیدا نشده؛ صفحه فیلم یا دانلود را باز کن تا فایل‌ها اینجا بیایند."
-                            },
-                            color = CdmColors.TextSecondary,
-                            style = MaterialTheme.typography.bodyMedium,
+        // Slim "file found" notification bar (concept 3). Hidden entirely
+        // when nothing is detected or after dismissing for this page, so
+        // the web page keeps the maximum height.
+        if (detected.isNotEmpty() && !barDismissed) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+                    .shadow(10.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF202329), Color(0xFF14161A), Color(0xFF0B0C0F))
                         )
-                    } else {
+                    )
+                    .border(1.dp, Color(0xFF3A3F47), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // File icon in a silver circle.
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(accent.gradient),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Description,
+                                contentDescription = null,
+                                tint = accent.onPrimary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "فایل پیدا شد",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                            )
+                            Text(
+                                "${faNum(detected.size)} فایل آماده دانلود است",
+                                color = CdmColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        // Silver مشاهده / بستن pill: expands to the file list
+                        // and collapses back to this slim bar.
+                        Box(
+                            Modifier
+                                .shadow(6.dp, RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(50))
+                                .background(accent.gradient)
+                                .clickable { panelOpen = !panelOpen }
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (panelOpen) "بستن" else "مشاهده",
+                                    color = accent.onPrimary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Icon(
+                                    if (panelOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = null,
+                                    tint = accent.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                barDismissed = true
+                                panelOpen = false
+                            },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "بستن اعلان فایل",
+                                tint = CdmColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    if (panelOpen) {
+                        Spacer(Modifier.height(6.dp))
                         LazyColumn(
-                            modifier = Modifier.heightIn(max = 232.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.heightIn(max = 264.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                             contentPadding = PaddingValues(vertical = 2.dp),
                         ) {
                             items(detected, key = { it.url }) { file ->
@@ -664,6 +671,21 @@ fun BrowserScreen(nav: NavController) {
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+
+        // Web page fills all remaining height, minimal rounding/padding.
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, Color(0xFF2E3238), RoundedCornerShape(14.dp))
+        ) {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
@@ -674,13 +696,13 @@ private fun BrowserNavButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
         Icon(
             icon,
             contentDescription = desc,
             tint = if (enabled) CdmColors.TextPrimary
             else CdmColors.TextSecondary.copy(alpha = 0.35f),
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -699,8 +721,8 @@ private fun DetectedFileRow(file: DetectedFile, added: Boolean, onDownload: () -
             Box(
                 Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF232B39))
-                    .border(1.dp, Color(0xFF3A465E), RoundedCornerShape(14.dp))
+                    .background(Color(0xFF23262C))
+                    .border(1.dp, Color(0xFF3A3F47), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -720,12 +742,21 @@ private fun DetectedFileRow(file: DetectedFile, added: Boolean, onDownload: () -
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    file.typeLabel,
-                    color = CdmColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                )
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF1C1F24))
+                        .border(1.dp, Color(0xFF2E3238), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        file.typeLabel,
+                        color = CdmColors.TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(Modifier.width(10.dp))
             // Silver gradient download button.
@@ -734,7 +765,7 @@ private fun DetectedFileRow(file: DetectedFile, added: Boolean, onDownload: () -
                     .shadow(6.dp, RoundedCornerShape(16.dp))
                     .clip(RoundedCornerShape(16.dp))
                     .background(
-                        if (added) Brush.linearGradient(listOf(Color(0xFF232B39), Color(0xFF232B39)))
+                        if (added) Brush.linearGradient(listOf(Color(0xFF23262C), Color(0xFF23262C)))
                         else accent.gradient
                     )
                     .clickable(enabled = !added) { onDownload() }
