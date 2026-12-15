@@ -10,6 +10,8 @@ import com.cdm.pro.engine.DownloadController
 import com.cdm.pro.service.DownloadService
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 class App : Application() {
@@ -17,20 +19,33 @@ class App : Application() {
         private set
     lateinit var prefs: Prefs
         private set
-    lateinit var httpClient: OkHttpClient
+    @Volatile lateinit var httpClient: OkHttpClient
         private set
     lateinit var controller: DownloadController
         private set
 
     /** A URL handed to the app via a share intent, consumed by the Add screen. */
     val pendingUrl = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val pendingTorrentUri = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         db = AppDatabase.create(this)
         prefs = Prefs(this)
-        httpClient = OkHttpClient.Builder()
+        httpClient = buildHttpClient(null)
+        controller = DownloadController(this)
+        // Apply saved proxy (if any) to the download engine.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            rebuildHttpClient()
+        }
+        controller.onDownloadActive = { DownloadService.start(this) }
+        createNotificationChannels()
+        controller.recoverOnStart()
+    }
+
+    private fun buildHttpClient(proxy: com.cdm.pro.engine.ProxyConfig?): OkHttpClient {
+        val builder = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -41,11 +56,20 @@ class App : Application() {
                     .build()
                 chain.proceed(req)
             }
-            .build()
-        controller = DownloadController(this)
-        controller.onDownloadActive = { DownloadService.start(this) }
-        createNotificationChannels()
-        controller.recoverOnStart()
+        if (proxy != null && proxy.enabled) {
+            com.cdm.pro.engine.ProxySupport.apply(builder, proxy)
+        }
+        return builder.build()
+    }
+
+    /** Rebuild the HTTP client from saved proxy settings. */
+    suspend fun rebuildHttpClient() {
+        val s = prefs.settings.first()
+        httpClient = buildHttpClient(
+            com.cdm.pro.engine.ProxyConfig(
+                s.proxyType, s.proxyHost, s.proxyPort, s.proxyUser, s.proxyPass,
+            )
+        )
     }
 
     /** App-private Download/CDM folder; finished files are also exported to public Download/CDM. */
