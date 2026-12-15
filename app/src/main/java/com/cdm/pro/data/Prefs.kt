@@ -34,6 +34,20 @@ data class AppSettings(
     val vibrateDone: Boolean = true,
     /** silver | emerald | teal | coral | gold */
     val accent: String = "silver",
+    val adBlock: Boolean = true,
+    val clipboardCatcher: Boolean = true,
+    /** mobile | desktop | custom */
+    val userAgentMode: String = "mobile",
+    val customUserAgent: String = "",
+    /** none | http | socks5 */
+    val proxyType: String = "none",
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val proxyUser: String = "",
+    val proxyPass: String = "",
+    /** GitHub repo "owner/name" checked for app updates. */
+    val updateRepo: String = "mohamadzavare/cdm-pro",
+    val autoUpdateCheck: Boolean = true,
 ) {
     /** Effective parts for a new download, honouring turbo. */
     fun effectiveParts(requested: Int): Int =
@@ -57,6 +71,17 @@ class Prefs(private val context: Context) {
         val notifySound = booleanPreferencesKey("notify_sound")
         val vibrateDone = booleanPreferencesKey("vibrate_done")
         val accent = stringPreferencesKey("accent")
+        val adBlock = booleanPreferencesKey("ad_block")
+        val clipboardCatcher = booleanPreferencesKey("clipboard_catcher")
+        val uaMode = stringPreferencesKey("ua_mode")
+        val uaCustom = stringPreferencesKey("ua_custom")
+        val proxyType = stringPreferencesKey("proxy_type")
+        val proxyHost = stringPreferencesKey("proxy_host")
+        val proxyPort = intPreferencesKey("proxy_port")
+        val proxyUser = stringPreferencesKey("proxy_user")
+        val proxyPass = stringPreferencesKey("proxy_pass")
+        val updateRepo = stringPreferencesKey("update_repo")
+        val autoUpdateCheck = booleanPreferencesKey("auto_update_check")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -76,6 +101,17 @@ class Prefs(private val context: Context) {
             notifySound = p[K.notifySound] ?: true,
             vibrateDone = p[K.vibrateDone] ?: true,
             accent = p[K.accent] ?: "silver",
+            adBlock = p[K.adBlock] ?: true,
+            clipboardCatcher = p[K.clipboardCatcher] ?: true,
+            userAgentMode = p[K.uaMode] ?: "mobile",
+            customUserAgent = p[K.uaCustom] ?: "",
+            proxyType = p[K.proxyType] ?: "none",
+            proxyHost = p[K.proxyHost] ?: "",
+            proxyPort = p[K.proxyPort] ?: 0,
+            proxyUser = p[K.proxyUser] ?: "",
+            proxyPass = p[K.proxyPass] ?: "",
+            updateRepo = p[K.updateRepo] ?: "mohamadzavare/cdm-pro",
+            autoUpdateCheck = p[K.autoUpdateCheck] ?: true,
         )
     }
 
@@ -94,4 +130,15 @@ class Prefs(private val context: Context) {
     suspend fun setNotifySound(v: Boolean) = context.dataStore.edit { it[K.notifySound] = v }
     suspend fun setVibrateDone(v: Boolean) = context.dataStore.edit { it[K.vibrateDone] = v }
     suspend fun setAccent(v: String) = context.dataStore.edit { it[K.accent] = v }
+    suspend fun setAdBlock(v: Boolean) = context.dataStore.edit { it[K.adBlock] = v }
+    suspend fun setClipboardCatcher(v: Boolean) = context.dataStore.edit { it[K.clipboardCatcher] = v }
+    suspend fun setUserAgentMode(v: String) = context.dataStore.edit { it[K.uaMode] = v }
+    suspend fun setCustomUserAgent(v: String) = context.dataStore.edit { it[K.uaCustom] = v }
+    suspend fun setUpdateRepo(v: String) = context.dataStore.edit { it[K.updateRepo] = v }
+    suspend fun setAutoUpdateCheck(v: Boolean) = context.dataStore.edit { it[K.autoUpdateCheck] = v }
+    suspend fun setProxy(type: String, host: String, port: Int, user: String, pass: String) =
+        context.dataStore.edit {
+            it[K.proxyType] = type; it[K.proxyHost] = host; it[K.proxyPort] = port
+            it[K.proxyUser] = user; it[K.proxyPass] = pass
+        }
 }
