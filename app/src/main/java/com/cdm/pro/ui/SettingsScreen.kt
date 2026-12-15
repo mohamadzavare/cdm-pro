@@ -141,7 +141,7 @@ fun SettingsScreen(nav: NavController) {
                 Column(Modifier.weight(1f)) {
                     Text("CDM Pro", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "نسخه ۳٫۱ • دانلود منیجر حرفه‌ای",
+                        "نسخه ۳٫۲ • دانلود منیجر حرفه‌ای",
                         color = CdmColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -440,7 +440,7 @@ fun SettingsScreen(nav: NavController) {
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("CDM Pro نسخه ۳٫۱", style = MaterialTheme.typography.titleLarge)
+                Text("CDM Pro نسخه ۳٫۲", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "دانلود منیجر حرفه‌ای، سریع و بدون تبلیغ",
