@@ -120,7 +120,7 @@ fun HomeScreen(nav: NavController) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 180.dp),
         ) {
             item {
                 // ---- Header ----
@@ -136,7 +136,7 @@ fun HomeScreen(nav: NavController) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("CDM Pro", style = MaterialTheme.typography.headlineSmall)
                             Spacer(Modifier.width(8.dp))
-                            SmallChip("نسخه ۲٫۰", filled = true)
+                            SmallChip("نسخه ۲٫۳", filled = true)
                         }
                         Text("دانلود منیجر حرفه‌ای", color = CdmColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
