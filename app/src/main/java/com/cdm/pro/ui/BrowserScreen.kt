@@ -10,6 +10,7 @@ import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebResourceResponse
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -39,7 +40,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
@@ -94,6 +97,8 @@ import org.json.JSONArray
 import org.json.JSONTokener
 
 private const val BROWSER_HOME = "https://duckduckgo.com"
+private const val DESKTOP_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 private data class DetectedFile(
     val url: String,
@@ -105,7 +110,7 @@ private data class DetectedFile(
 /** JS that collects downloadable links (known extensions) plus media sources. */
 private val COLLECT_LINKS_JS = """
 (function(){
-  var exts=['mp4','mkv','webm','mov','avi','mp3','m4a','wav','flac','ogg','zip','rar','7z','pdf','apk','iso','tar','gz','docx','xlsx','pptx','epub','srt','jpg','jpeg','png'];
+  var exts=['mp4','mkv','webm','mov','avi','mp3','m4a','wav','flac','ogg','zip','rar','7z','pdf','apk','iso','tar','gz','docx','xlsx','pptx','epub','srt','jpg','jpeg','png','m3u8','torrent','ts'];
   var out=[]; var seen={};
   function add(u,t){
     if(!u) return;
@@ -120,7 +125,7 @@ private val COLLECT_LINKS_JS = """
     }catch(e){}
   }
   var links=document.querySelectorAll('a[href]');
-  for(var i=0;i<links.length;i++) add(links[i].href, links[i].innerText||links[i].title||'');
+  for(var i=0;i<links.length;i++){ var h=links[i].href; if(h && h.indexOf('magnet:')===0){ if(!seen[h]){seen[h]=1; out.push({u:h,t:(links[i].innerText||'').trim().slice(0,80)});} } else add(h, links[i].innerText||links[i].title||''); }
   var media=document.querySelectorAll('video,audio');
   for(var j=0;j<media.length;j++){ add(media[j].currentSrc,''); add(media[j].src,''); }
   var sources=document.querySelectorAll('source[src]');
@@ -148,7 +153,8 @@ private fun qualityLabel(fileName: String, linkText: String): String {
 private fun typeLabel(fileName: String): String {
     val ext = fileName.substringAfterLast('.', "").lowercase()
     val kind = when (ext) {
-        "mp4", "mkv", "webm", "mov", "avi" -> "ویدیو"
+        "mp4", "mkv", "webm", "mov", "avi", "m3u8", "ts" -> "ویدیو"
+        "torrent" -> "تورنت"
         "mp3", "m4a", "wav", "flac", "ogg" -> "صدا"
         "zip", "rar", "7z", "tar", "gz", "iso" -> "فشرده"
         "pdf", "docx", "xlsx", "pptx", "epub", "srt" -> "سند"
@@ -168,14 +174,16 @@ private fun parseDetectedLinks(raw: String?): List<DetectedFile> {
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
             val url = obj.optString("u")
-            if (url.startsWith("http://") || url.startsWith("https://")) {
-                val name = fileNameFromDetectedUrl(url)
+            if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("magnet:")) {
+                val name = if (url.startsWith("magnet:"))
+                    com.cdm.pro.engine.TorrentParser.parseMagnet(url)?.displayName ?: "تورنت"
+                else fileNameFromDetectedUrl(url)
                 result.add(
                     DetectedFile(
                         url = url,
                         fileName = name,
-                        label = qualityLabel(name, obj.optString("t")),
-                        typeLabel = typeLabel(name),
+                        label = if (url.startsWith("magnet:")) "MAGNET" else if (name.endsWith(".m3u8", true)) "HLS" else qualityLabel(name, obj.optString("t")),
+                        typeLabel = if (url.startsWith("magnet:")) "مگنت • تورنت" else typeLabel(name),
                     )
                 )
             }
@@ -213,6 +221,7 @@ fun BrowserScreen(nav: NavController) {
     var panelOpen by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var enqueuedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val blockedCount by com.cdm.pro.browser.AdBlock.blockedCount.collectAsState()
 
     fun enqueue(url: String, fileName: String?, goHome: Boolean) {
         scope.launch {
@@ -249,7 +258,13 @@ fun BrowserScreen(nav: NavController) {
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.mediaPlaybackRequiresUserGesture = false
-            settings.userAgentString = App.USER_AGENT
+            settings.userAgentString = when (appSettings.userAgentMode) {
+                "desktop" -> DESKTOP_UA
+                "custom" -> appSettings.customUserAgent.ifBlank { App.USER_AGENT }
+                else -> App.USER_AGENT
+            }
+            settings.setSupportMultipleWindows(false)
+            settings.javaScriptCanOpenWindowsAutomatically = false
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -281,6 +296,21 @@ fun BrowserScreen(nav: NavController) {
                     if (url != null && !addressFocused) address = url
                 }
 
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    val url = request?.url?.toString() ?: return null
+                    if (appSettings.adBlock && request.isForMainFrame != true &&
+                        com.cdm.pro.browser.AdBlock.shouldBlock(url)
+                    ) {
+                        return WebResourceResponse(
+                            "text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    return null
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,
@@ -289,6 +319,10 @@ fun BrowserScreen(nav: NavController) {
                     val scheme = url.scheme?.lowercase()
                     if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data") {
                         return false
+                    }
+                    if (scheme == "magnet") {
+                        enqueue(url.toString(), null, goHome = false)
+                        return true
                     }
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, url))
@@ -454,6 +488,48 @@ fun BrowserScreen(nav: NavController) {
                                 menuOpen = false
                                 panelOpen = true
                                 scanPage(webView)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (appSettings.adBlock)
+                                        "تبلیغ‌گیر: روشن (${faNum(blockedCount)} مسدود)"
+                                    else "تبلیغ‌گیر: خاموش"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                scope.launch { app.prefs.setAdBlock(!appSettings.adBlock) }
+                                webView.reload()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "نوع مرورگر: " + when (appSettings.userAgentMode) {
+                                        "desktop" -> "دسکتاپ"
+                                        "custom" -> "سفارشی"
+                                        else -> "موبایل"
+                                    }
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Devices, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                val next = when (appSettings.userAgentMode) {
+                                    "mobile" -> "desktop"
+                                    "desktop" -> "custom"
+                                    else -> "mobile"
+                                }
+                                scope.launch { app.prefs.setUserAgentMode(next) }
+                                webView.settings.userAgentString = when (next) {
+                                    "desktop" -> DESKTOP_UA
+                                    "custom" -> appSettings.customUserAgent.ifBlank { App.USER_AGENT }
+                                    else -> App.USER_AGENT
+                                }
+                                webView.reload()
                             },
                         )
                         DropdownMenuItem(
