@@ -42,6 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -158,6 +160,12 @@ fun DetailsScreen(nav: NavController, id: Long) {
 
     var menuOpen by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
+    var showRefresh by remember { mutableStateOf(false) }
+    var refreshDraft by remember { mutableStateOf("") }
+    var checksumAlgo by remember { mutableStateOf("SHA-256") }
+    var checksumValue by remember { mutableStateOf<String?>(null) }
+    var checksumBusy by remember { mutableStateOf(false) }
+    var verifyDraft by remember { mutableStateOf("") }
     var deleteFile by remember(id, entity?.status) {
         mutableStateOf(entity?.statusEnum == Status.COMPLETED)
     }
@@ -521,6 +529,185 @@ fun DetailsScreen(nav: NavController, id: Long) {
                     }
                 }
             }
+        }
+
+
+        if (e.kind == "torrent") {
+            SectionTitle("تورنت")
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column {
+                    InfoRow("همتاها (Peers)", faNum(e.peers))
+                    HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
+                    InfoRow("سیدها (Seeds)", faNum(e.seeds))
+                    e.infoHash?.let {
+                        HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
+                        InfoRow("Info Hash", it.take(16) + "…")
+                    }
+                }
+            }
+        }
+        if (e.kind == "hls") {
+            SectionTitle("استریم HLS")
+            GlassCard(Modifier.fillMaxWidth()) {
+                Text(
+                    "ویدیوی استریمی با دانلود تکه‌ها و چسباندن آن‌ها ساخته می‌شود؛ با توقف، تکه‌های کامل نگه داشته می‌شوند.",
+                    color = CdmColors.TextSecondary, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+
+        if (status == Status.COMPLETED && e.category == Category.VIDEO && e.finalPath != null) {
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton("پخش ویدیو (شناور PiP)") {
+                nav.navigate(
+                    "player/" + android.net.Uri.encode(e.finalPath) +
+                        "/" + android.net.Uri.encode(e.fileName)
+                )
+            }
+        }
+
+        if (status != Status.COMPLETED && e.kind == "http") {
+            Spacer(Modifier.height(16.dp))
+            SecondaryButton("تازه‌سازی لینک (لینک جدید)") {
+                refreshDraft = ""
+                showRefresh = true
+            }
+        }
+
+        if (status == Status.COMPLETED && e.finalPath != null) {
+            SectionTitle("بررسی سلامت فایل")
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip("SHA-256", checksumAlgo == "SHA-256") {
+                            checksumAlgo = "SHA-256"; checksumValue = null
+                        }
+                        FilterChip("MD5", checksumAlgo == "MD5") {
+                            checksumAlgo = "MD5"; checksumValue = null
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SecondaryButton(if (checksumBusy) "در حال محاسبه…" else "محاسبه $checksumAlgo") {
+                        if (!checksumBusy) {
+                            checksumBusy = true
+                            scope.launch {
+                                checksumValue = runCatching {
+                                    com.cdm.pro.engine.Checksum.compute(
+                                        java.io.File(e.finalPath), checksumAlgo,
+                                    )
+                                }.getOrNull()
+                                checksumBusy = false
+                            }
+                        }
+                    }
+                    checksumValue?.let { hash ->
+                        Spacer(Modifier.height(10.dp))
+                        SelectionContainer {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    hash, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryButton("کپی هش") {
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("hash", hash))
+                            Toast.makeText(context, "هش کپی شد", Toast.LENGTH_SHORT).show()
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = verifyDraft, onValueChange = { verifyDraft = it },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                placeholder = {
+                                    Text("هش مورد انتظار را بچسبان", color = CdmColors.TextSecondary)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = accent.primary,
+                                    unfocusedBorderColor = CdmColors.CardBorder,
+                                    focusedContainerColor = CdmColors.SurfaceRaised,
+                                    unfocusedContainerColor = CdmColors.SurfaceRaised,
+                                    focusedTextColor = CdmColors.TextPrimary,
+                                    unfocusedTextColor = CdmColors.TextPrimary,
+                                    cursorColor = accent.primary,
+                                ),
+                            )
+                        }
+                        if (verifyDraft.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            val ok = com.cdm.pro.engine.Checksum.matches(hash, verifyDraft)
+                            Text(
+                                if (ok) "فایل سالم است؛ هش‌ها یکی هستند"
+                                else "هش‌ها یکی نیستند؛ فایل با هش داده‌شده نمی‌خواند",
+                                color = if (ok) CdmColors.Success else CdmColors.Danger,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showRefresh) {
+            AlertDialog(
+                onDismissRequest = { showRefresh = false },
+                containerColor = CdmColors.Surface,
+                title = { Text("تازه‌سازی لینک", style = MaterialTheme.typography.titleLarge) },
+                text = {
+                    Column {
+                        Text(
+                            "لینک جدید همان فایل را وارد کن؛ اگر حجم یکی باشد، بخش‌های دانلودشده نگه داشته می‌شوند.",
+                            color = CdmColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = refreshDraft, onValueChange = { refreshDraft = it },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                placeholder = {
+                                    Text("https://…", color = CdmColors.TextSecondary)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = accent.primary,
+                                    unfocusedBorderColor = CdmColors.CardBorder,
+                                    focusedContainerColor = CdmColors.SurfaceRaised,
+                                    unfocusedContainerColor = CdmColors.SurfaceRaised,
+                                    focusedTextColor = CdmColors.TextPrimary,
+                                    unfocusedTextColor = CdmColors.TextPrimary,
+                                    cursorColor = accent.primary,
+                                ),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = refreshDraft.trim().startsWith("http"),
+                        onClick = {
+                            showRefresh = false
+                            scope.launch {
+                                val kept = app.controller.refreshUrl(id, refreshDraft.trim())
+                                Toast.makeText(
+                                    context,
+                                    if (kept) "لینک تازه شد و دانلود ادامه پیدا می‌کند"
+                                    else "حجم فایل فرق دارد؛ دانلود از ابتدا شروع شد",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    ) { Text("تازه‌سازی", color = accent.primary, fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRefresh = false }) {
+                        Text("انصراف", color = CdmColors.TextSecondary)
+                    }
+                },
+            )
         }
 
         Spacer(Modifier.height(26.dp))
