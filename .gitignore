@@ -7,3 +7,4 @@
 captures
 .externalNativeBuild
 .cxx
+# NOTE: keystore/cdm-pro.jks is intentionally committed (fixed signing key).
