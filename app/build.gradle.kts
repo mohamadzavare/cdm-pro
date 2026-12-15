@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 34
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 8
-        versionName = "3.2"
+        versionCode = 10
+        versionName = "3.4"
     }
 
     // ONE fixed signing key for every build (debug + release), committed in
