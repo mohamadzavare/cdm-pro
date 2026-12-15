@@ -24,8 +24,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +44,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cdm.pro.App
+import com.cdm.pro.data.AppSettings
+import com.cdm.pro.engine.UpdateChecker
+import com.cdm.pro.engine.UpdateInfo
 import com.cdm.pro.ui.theme.CdmColors
 import com.cdm.pro.ui.theme.LocalAccent
 
@@ -59,13 +65,29 @@ fun AppNav() {
     val nav = rememberNavController()
     val app = LocalContext.current.applicationContext as App
     val pendingUrl by app.pendingUrl.collectAsState()
+    val pendingTorrent by app.pendingTorrentUri.collectAsState()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val showTabs = route in TABS.map { it.route }
 
+    // Auto update check on launch (once), if enabled in settings.
+    val settings by app.prefs.settings.collectAsState(initial = AppSettings())
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var autoChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(settings.autoUpdateCheck, settings.updateRepo) {
+        if (settings.autoUpdateCheck && !autoChecked) {
+            autoChecked = true
+            runCatching { UpdateChecker.check(app.httpClient, settings.updateRepo) }
+                .onSuccess { if (it.isNewer) pendingUpdate = it }
+        }
+    }
+    pendingUpdate?.let { info ->
+        UpdateDialog(app = app, info = info, onDismiss = { pendingUpdate = null })
+    }
+
     // A link shared into the app opens the Add screen directly.
-    LaunchedEffect(pendingUrl) {
-        if (pendingUrl != null && route != "add") {
+    LaunchedEffect(pendingUrl, pendingTorrent) {
+        if ((pendingUrl != null || pendingTorrent != null) && route != "add") {
             nav.navigate("add")
         }
     }
@@ -86,6 +108,19 @@ fun AppNav() {
             composable("stats") { StatsScreen(nav) }
             composable("settings") { SettingsScreen(nav) }
             composable("add") { AddScreen(nav) }
+            composable(
+                "player/{path}/{title}",
+                arguments = listOf(
+                    navArgument("path") { type = NavType.StringType },
+                    navArgument("title") { type = NavType.StringType },
+                ),
+            ) { entry ->
+                PlayerScreen(
+                    filePath = android.net.Uri.decode(entry.arguments?.getString("path") ?: ""),
+                    title = android.net.Uri.decode(entry.arguments?.getString("title") ?: ""),
+                    onBack = { nav.popBackStack() },
+                )
+            }
             composable(
                 "details/{id}",
                 arguments = listOf(navArgument("id") { type = NavType.LongType }),
