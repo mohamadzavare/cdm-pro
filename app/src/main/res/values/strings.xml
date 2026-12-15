@@ -10,4 +10,5 @@
     <string name="pause">توقف</string>
     <string name="resume">ادامه</string>
     <string name="cancel">لغو</string>
+    <string name="open_file">باز کردن فایل</string>
 </resources>
