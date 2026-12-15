@@ -112,44 +112,12 @@ fun SettingsScreen(nav: NavController) {
             .padding(horizontal = 18.dp)
             .padding(top = 14.dp, bottom = 110.dp)
     ) {
-        Text("تنظیمات", style = MaterialTheme.typography.headlineMedium)
+        Text("تنظیمات", style = MaterialTheme.typography.headlineSmall)
         Text(
             "دانلود، ذخیره‌سازی، ظاهر و اعلان‌ها",
             color = CdmColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
         )
-        Spacer(Modifier.height(16.dp))
-
-        // Version marker card (always visible so the installed build is obvious).
-        GlassCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(accent.gradient),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.Download,
-                        contentDescription = null,
-                        tint = accent.onPrimary,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("CDM Pro", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "نسخه ۳٫۲ • دانلود منیجر حرفه‌ای",
-                        color = CdmColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                SmallChip("بدون تبلیغ", filled = true)
-            }
-        }
-
         // ---- Download ----
         SectionTitle("دانلود")
         GlassCard(Modifier.fillMaxWidth()) {
@@ -421,14 +389,11 @@ fun SettingsScreen(nav: NavController) {
         // ---- About ----
         SectionTitle("درباره")
         GlassCard(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(accent.gradient),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -436,25 +401,19 @@ fun SettingsScreen(nav: NavController) {
                         Icons.Filled.Download,
                         contentDescription = null,
                         tint = accent.onPrimary,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("CDM Pro نسخه ۳٫۲", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "دانلود منیجر حرفه‌ای، سریع و بدون تبلیغ",
-                    color = CdmColors.TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "دانلود چندبخشی، ادامهٔ دانلود قطع‌شده و مرورگر داخلی",
-                    color = CdmColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
-                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("CDM Pro نسخه ۳٫۴", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "دانلود منیجر حرفه‌ای و بدون تبلیغ",
+                        color = CdmColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
