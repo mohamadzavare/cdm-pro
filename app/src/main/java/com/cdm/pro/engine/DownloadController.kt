@@ -67,9 +67,26 @@ class DownloadController(private val app: App) {
         probe: ProbeResult? = null,
         scheduledAt: Long? = null,
         wifiOnly: Boolean = false,
+        kind: String? = null,
+        torrentBytes: ByteArray? = null,
     ): Long {
         val settings = app.prefs.settings.first()
-        val name = Probe.sanitize(fileName ?: probe?.fileName ?: Probe.fileNameFromUrl(url))
+        val detectedKind = kind ?: when {
+            url.startsWith("magnet:") || torrentBytes != null -> "torrent"
+            url.substringBefore('?').endsWith(".m3u8", true) -> "hls"
+            url.substringBefore('?').endsWith(".torrent", true) -> "torrent"
+            else -> "http"
+        }
+        var name = Probe.sanitize(
+            fileName ?: probe?.fileName ?: when (detectedKind) {
+                "torrent" -> TorrentParser.parseMagnet(url)?.displayName ?: "تورنت"
+                "hls" -> Probe.fileNameFromUrl(url).removeSuffix(".m3u8").removeSuffix(".M3U8") + ".ts"
+                else -> Probe.fileNameFromUrl(url)
+            }
+        )
+        if (detectedKind == "hls" && !name.endsWith(".ts", true) && !name.endsWith(".mp4", true)) {
+            name = name.substringBeforeLast('.', name) + ".ts"
+        }
         val entity = DownloadEntity(
             url = url,
             fileName = name,
@@ -78,15 +95,73 @@ class DownloadController(private val app: App) {
             supportsRange = probe?.supportsRange ?: false,
             parts = settings.effectiveParts(parts),
             speedLimit = speedLimit,
-            category = Category.of(name, probe?.mimeType),
             scheduledAt = scheduledAt,
             wifiOnly = wifiOnly,
             status = Status.QUEUED.name,
+            kind = detectedKind,
+            infoHash = if (detectedKind == "torrent") {
+                torrentBytes?.let { runCatching { TorrentParser.parse(it).infoHashHex }.getOrNull() }
+                    ?: TorrentParser.parseMagnet(url)?.infoHashHex
+            } else null,
+            category = if (detectedKind == "hls") Category.VIDEO else Category.of(name, probe?.mimeType),
         )
         val id = dao.insert(entity)
         val temp = File(app.downloadsDir(), "dl_$id.part")
         dao.update(entity.copy(id = id, tempPath = temp.absolutePath))
+        if (torrentBytes != null) {
+            withContext(Dispatchers.IO) {
+                File(app.downloadsDir(), "dl_$id.torrent").writeBytes(torrentBytes)
+            }
+        }
         return id
+    }
+
+    /** Batch import: many links at once, deduped against existing + within list. */
+    suspend fun addBatch(urls: List<String>, parts: Int, wifiOnly: Boolean): Pair<Int, Int> {
+        val existing = dao.observeAll().first().map { it.url }.toSet()
+        val unique = urls.map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("magnet:") }
+            .distinct()
+        var added = 0
+        for (u in unique) {
+            if (u in existing) continue
+            val id = addDownload(u, null, parts, wifiOnly = wifiOnly)
+            requestStart(id)
+            added++
+        }
+        return added to (unique.size - added)
+    }
+
+    /**
+     * Link refresh: replace a dead/expired URL. Downloaded parts are kept
+     * when the new file size matches the old total (or old total unknown).
+     * Returns true when parts were kept.
+     */
+    suspend fun refreshUrl(id: Long, newUrl: String): Boolean {
+        val e = dao.get(id) ?: return false
+        pause(id)
+        delay(300)
+        val probe = withContext(Dispatchers.IO) {
+            runCatching { Probe.probe(client, newUrl) }.getOrNull()
+        }
+        val keep = probe == null || e.totalBytes <= 0 ||
+            probe.totalBytes <= 0 || probe.totalBytes == e.totalBytes
+        if (!keep) {
+            dao.deleteParts(id)
+            withContext(Dispatchers.IO) { runCatching { File(e.tempPath).delete() } }
+        }
+        dao.update(
+            e.copy(
+                url = newUrl,
+                status = Status.QUEUED.name,
+                error = null,
+                totalBytes = if (keep) e.totalBytes else (probe?.totalBytes ?: -1),
+                downloadedBytes = if (keep) e.downloadedBytes else 0,
+                supportsRange = probe?.supportsRange ?: e.supportsRange,
+            )
+        )
+        requestStart(id)
+        return keep
     }
 
     /** Start now, ignoring schedule/night window (explicit user action). */
@@ -114,6 +189,15 @@ class DownloadController(private val app: App) {
         }
         val task = DownloadTask(app, dao, client, id) { progress ->
             _live.value = _live.value + (id to progress)
+            runCatching {
+                val lives = _live.value.values
+                val totalSpeed = lives.sumOf { it.speed }
+                val pct = if (progress.total > 0)
+                    (progress.downloaded * 100 / progress.total).toInt() else 0
+                com.cdm.pro.widget.CdmWidgetProvider.update(
+                    app, totalSpeed, jobs.size.coerceAtLeast(1), pct,
+                )
+            }
         }
         tasks[id] = task
         onDownloadActive?.invoke()
@@ -139,6 +223,11 @@ class DownloadController(private val app: App) {
     }
 
     fun pause(id: Long) {
+        scope.launch {
+            dao.get(id)?.takeIf { it.kind == "torrent" }?.infoHash?.let {
+                runCatching { TorrentEngine.pause(it) }
+            }
+        }
         tasks[id]?.pauseRequested = true
         jobs[id]?.cancel()
         if (!jobs.containsKey(id)) {
@@ -237,6 +326,10 @@ class DownloadTask(
     suspend fun run() {
         var entity = dao.get(downloadId) ?: return
         try {
+            when (entity.kind) {
+                "hls" -> { runHls(entity); return }
+                "torrent" -> { runTorrent(entity); return }
+            }
             if (entity.totalBytes <= 0) {
                 val probe = withContext(Dispatchers.IO) { Probe.probe(client, entity.url) }
                 entity = entity.copy(
@@ -331,6 +424,115 @@ class DownloadTask(
                     )
                 }
             }
+        }
+    }
+
+    private suspend fun runHls(entity: DownloadEntity) {
+        dao.update(entity.copy(status = Status.RUNNING.name, error = null, scheduledAt = null))
+        val outTemp = File(entity.tempPath)
+        outTemp.parentFile?.mkdirs()
+        var lastBytes = 0L
+        var lastTime = System.currentTimeMillis()
+        var speed = 0L
+        val history = ArrayDeque<Float>()
+        val total = HlsDownloader(client).download(
+            playlistUrl = entity.url,
+            variant = null,
+            outFile = outTemp,
+            parallel = entity.parts.coerceIn(1, 8),
+            isCancelled = { pauseRequested || cancelRequested },
+        ) { doneSegs, totalSegs, doneBytes ->
+            val now = System.currentTimeMillis()
+            val dt = (now - lastTime).coerceAtLeast(1)
+            val inst = (doneBytes - lastBytes) * 1000 / dt
+            speed = if (speed == 0L) inst else (speed * 0.6 + inst * 0.4).toLong()
+            lastBytes = doneBytes; lastTime = now
+            history.addLast(speed.toFloat())
+            while (history.size > 90) history.removeFirst()
+            val estTotal = if (doneSegs > 0) doneBytes * totalSegs / doneSegs else -1
+            onProgress(
+                LiveProgress(
+                    doneBytes, estTotal, speed, history.toList(),
+                    listOf(if (totalSegs > 0) doneSegs.toFloat() / totalSegs else 0f),
+                )
+            )
+            kotlinx.coroutines.runBlocking {
+                dao.get(downloadId)?.let {
+                    dao.update(it.copy(downloadedBytes = doneBytes, totalBytes = estTotal))
+                }
+            }
+        }
+        val fresh = dao.get(downloadId) ?: entity
+        finalizeDownload(fresh.copy(totalBytes = total), outTemp, total)
+    }
+
+    private suspend fun runTorrent(entity: DownloadEntity) {
+        dao.update(entity.copy(status = Status.RUNNING.name, error = null, scheduledAt = null))
+        TorrentEngine.start(app)
+        if (!TorrentEngine.available) {
+            throw IOException(TorrentEngine.lastError ?: "موتور تورنت در دسترس نیست")
+        }
+        val saveDir = File(app.downloadsDir(), "torrent_${entity.id}").apply { mkdirs() }
+        val torrentFile = File(app.downloadsDir(), "dl_${entity.id}.torrent")
+        val hash = when {
+            entity.url.startsWith("magnet:") -> TorrentEngine.addMagnet(entity.url, saveDir)
+            torrentFile.isFile -> TorrentEngine.addTorrentFile(torrentFile.readBytes(), saveDir)
+            else -> {
+                // .torrent link over http: fetch bytes first.
+                val bytes = withContext(Dispatchers.IO) {
+                    client.newCall(okhttp3.Request.Builder().url(entity.url).build())
+                        .execute().use { it.body?.bytes() ?: throw IOException("empty torrent") }
+                }
+                torrentFile.writeBytes(bytes)
+                TorrentEngine.addTorrentFile(bytes, saveDir)
+            }
+        }
+        dao.get(downloadId)?.let { dao.update(it.copy(infoHash = hash)) }
+        val history = ArrayDeque<Float>()
+        while (true) {
+            if (pauseRequested || cancelRequested) {
+                runCatching { TorrentEngine.pause(hash) }
+                throw CancellationException("torrent paused")
+            }
+            val st = TorrentEngine.state(hash)
+            if (st != null) {
+                history.addLast(st.downloadRate.toFloat())
+                while (history.size > 90) history.removeFirst()
+                onProgress(
+                    LiveProgress(st.downloaded, st.total, st.downloadRate, history.toList(),
+                        listOf(st.progress))
+                )
+                dao.get(downloadId)?.let {
+                    dao.update(
+                        it.copy(
+                            downloadedBytes = st.downloaded,
+                            totalBytes = if (st.total > 0) st.total else it.totalBytes,
+                            peers = st.peers, seeds = st.seeds,
+                            fileName = if (st.name.isNotBlank() && it.fileName == "تورنت") st.name else it.fileName,
+                        )
+                    )
+                }
+                if (st.progress >= 1f || st.state.contains("seeding", true) ||
+                    st.state.contains("finished", true)
+                ) {
+                    val fresh = dao.get(downloadId) ?: entity
+                    val downloadedFile = File(st.savePath).takeIf { it.exists() }
+                        ?: saveDir.listFiles()?.maxByOrNull { it.length() }
+                    dao.update(
+                        fresh.copy(
+                            status = Status.COMPLETED.name,
+                            downloadedBytes = st.total.coerceAtLeast(st.downloaded),
+                            totalBytes = if (st.total > 0) st.total else fresh.totalBytes,
+                            finalPath = downloadedFile?.absolutePath,
+                            completedAt = System.currentTimeMillis(),
+                            error = null,
+                        )
+                    )
+                    onProgress(LiveProgress(st.downloaded, st.total, 0, emptyList()))
+                    return
+                }
+            }
+            delay(1000)
         }
     }
 
