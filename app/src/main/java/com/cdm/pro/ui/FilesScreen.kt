@@ -277,11 +277,22 @@ private fun CompletedFileCard(
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = CdmColors.CardBorder.copy(alpha = 0.6f))
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FileActionButton(Icons.AutoMirrored.Filled.OpenInNew, "باز کردن", CdmColors.TextPrimary, onOpen)
-                FileActionButton(Icons.Filled.Share, "اشتراک‌گذاری", CdmColors.TextPrimary, onShare)
-                Spacer(Modifier.weight(1f))
-                FileActionButton(Icons.Filled.Delete, "حذف", CdmColors.Danger, onDelete)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FileActionButton(
+                    Icons.AutoMirrored.Filled.OpenInNew, "باز کردن",
+                    CdmColors.TextPrimary, onOpen, Modifier.weight(1f),
+                )
+                FileActionButton(
+                    Icons.Filled.Share, "اشتراک‌گذاری",
+                    CdmColors.TextPrimary, onShare, Modifier.weight(1f),
+                )
+                FileActionButton(
+                    Icons.Filled.Delete, "حذف",
+                    CdmColors.Danger, onDelete, Modifier.weight(1f),
+                )
             }
         }
     }
@@ -293,18 +304,27 @@ private fun FileActionButton(
     label: String,
     tint: Color,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        Modifier
+        modifier
+            .height(42.dp)
             .clip(RoundedCornerShape(50))
             .background(Color(0xFF1E2531))
             .border(1.dp, CdmColors.CardBorder, RoundedCornerShape(50))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, color = tint, style = MaterialTheme.typography.labelMedium)
+        Text(
+            label,
+            color = tint,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
