@@ -1,5 +1,6 @@
 package com.cdm.pro.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
@@ -96,6 +101,9 @@ fun SettingsScreen(nav: NavController) {
 
     var folderDialogOpen by remember { mutableStateOf(false) }
     var folderDraft by remember { mutableStateOf("") }
+    var proxyDialogOpen by remember { mutableStateOf(false) }
+    var uaDialogOpen by remember { mutableStateOf(false) }
+    var uaDraft by remember { mutableStateOf("") }
 
     Column(
         Modifier
@@ -133,7 +141,7 @@ fun SettingsScreen(nav: NavController) {
                 Column(Modifier.weight(1f)) {
                     Text("CDM Pro", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "نسخه ۲٫۳ • دانلود منیجر حرفه‌ای",
+                        "نسخه ۳٫۱ • دانلود منیجر حرفه‌ای",
                         color = CdmColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -350,6 +358,66 @@ fun SettingsScreen(nav: NavController) {
             }
         }
 
+
+        // ---- Browser & clipboard ----
+        SectionTitle("مرورگر و حافظه")
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column {
+                ToggleRow(
+                    title = "تبلیغ‌گیر مرورگر",
+                    desc = "تبلیغ‌ها، پاپ‌آپ‌ها و ردیاب‌ها در مرورگر داخلی مسدود شوند",
+                    checked = settings.adBlock,
+                    icon = Icons.Filled.Block,
+                ) { v -> scope.launch { app.prefs.setAdBlock(v) } }
+                SettingsDivider()
+                ToggleRow(
+                    title = "گرفتن لینک از حافظه",
+                    desc = "لینک کپی‌شده هنگام باز شدن برنامه پیشنهاد دانلود شود",
+                    checked = settings.clipboardCatcher,
+                    icon = Icons.Filled.ContentPaste,
+                ) { v -> scope.launch { app.prefs.setClipboardCatcher(v) } }
+                SettingsDivider()
+                ChipGroup(
+                    label = "نوع مرورگر (User-Agent)",
+                    hint = "خودت را موبایل، دسکتاپ یا سفارشی معرفی کن",
+                    options = listOf("mobile" to "موبایل", "desktop" to "دسکتاپ", "custom" to "سفارشی"),
+                    selected = settings.userAgentMode,
+                ) { v ->
+                    scope.launch { app.prefs.setUserAgentMode(v) }
+                    if (v == "custom") { uaDraft = settings.customUserAgent; uaDialogOpen = true }
+                }
+            }
+        }
+
+        // ---- Proxy ----
+        SectionTitle("پروکسی")
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable { proxyDialogOpen = true }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsIcon(Icons.Filled.VpnKey)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("پروکسی دانلود", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (settings.proxyType == "none") "خاموش"
+                            else "${settings.proxyType.uppercase()} • ${settings.proxyHost}:${faNum(settings.proxyPort)}",
+                            color = CdmColors.TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Text("تنظیم", color = accent.primary, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
+        // ---- App update (GitHub Releases) ----
+        SectionTitle("به‌روزرسانی")
+        UpdateSettingsCard(app = app, settings = settings)
+
         // ---- About ----
         SectionTitle("درباره")
         GlassCard(Modifier.fillMaxWidth()) {
@@ -372,7 +440,7 @@ fun SettingsScreen(nav: NavController) {
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("CDM Pro نسخه ۲٫۳", style = MaterialTheme.typography.titleLarge)
+                Text("CDM Pro نسخه ۳٫۱", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "دانلود منیجر حرفه‌ای، سریع و بدون تبلیغ",
@@ -389,6 +457,60 @@ fun SettingsScreen(nav: NavController) {
                 )
             }
         }
+    }
+
+
+    if (uaDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { uaDialogOpen = false },
+            containerColor = CdmColors.Surface,
+            title = { Text("User-Agent سفارشی", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        value = uaDraft, onValueChange = { uaDraft = it },
+                        modifier = Modifier.fillMaxWidth(), minLines = 2,
+                        placeholder = { Text("Mozilla/5.0 …", color = CdmColors.TextSecondary) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent.primary,
+                            unfocusedBorderColor = CdmColors.CardBorder,
+                            focusedContainerColor = CdmColors.SurfaceRaised,
+                            unfocusedContainerColor = CdmColors.SurfaceRaised,
+                            focusedTextColor = CdmColors.TextPrimary,
+                            unfocusedTextColor = CdmColors.TextPrimary,
+                            cursorColor = accent.primary,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    uaDialogOpen = false
+                    scope.launch { app.prefs.setCustomUserAgent(uaDraft.trim()) }
+                }) { Text("ذخیره", color = accent.primary, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { uaDialogOpen = false }) {
+                    Text("انصراف", color = CdmColors.TextSecondary)
+                }
+            },
+        )
+    }
+
+    if (proxyDialogOpen) {
+        ProxyDialog(
+            initial = settings,
+            onDismiss = { proxyDialogOpen = false },
+            onSave = { type, host, port, user, pass ->
+                proxyDialogOpen = false
+                scope.launch {
+                    app.prefs.setProxy(type, host, port, user, pass)
+                    app.rebuildHttpClient()
+                    Toast.makeText(context, "پروکسی ذخیره شد", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
     }
 
     if (folderDialogOpen) {
@@ -598,4 +720,103 @@ private fun AccentCircle(palette: AccentPalette, selected: Boolean, onClick: () 
             softWrap = false,
         )
     }
+}
+
+
+@Composable
+private fun ProxyDialog(
+    initial: AppSettings,
+    onDismiss: () -> Unit,
+    onSave: (String, String, Int, String, String) -> Unit,
+) {
+    val accent = LocalAccent.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var type by remember { mutableStateOf(initial.proxyType) }
+    var host by remember { mutableStateOf(initial.proxyHost) }
+    var port by remember { mutableStateOf(if (initial.proxyPort > 0) initial.proxyPort.toString() else "") }
+    var user by remember { mutableStateOf(initial.proxyUser) }
+    var pass by remember { mutableStateOf(initial.proxyPass) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    @androidx.compose.runtime.Composable
+    fun fieldColors() = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accent.primary,
+        unfocusedBorderColor = CdmColors.CardBorder,
+        focusedContainerColor = CdmColors.SurfaceRaised,
+        unfocusedContainerColor = CdmColors.SurfaceRaised,
+        focusedTextColor = CdmColors.TextPrimary,
+        unfocusedTextColor = CdmColors.TextPrimary,
+        cursorColor = accent.primary,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CdmColors.Surface,
+        title = { Text("پروکسی دانلود", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ChipGroup(
+                    label = "نوع پروکسی", hint = null,
+                    options = listOf("none" to "خاموش", "http" to "HTTP", "socks5" to "SOCKS5"),
+                    selected = type,
+                ) { type = it }
+                if (type != "none") {
+                    Spacer(Modifier.height(10.dp))
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column {
+                            OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(),
+                                label = { Text("Host") }, singleLine = true,
+                                shape = RoundedCornerShape(14.dp), colors = fieldColors())
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(port, { port = it.filter { c -> c.isDigit() } },
+                                Modifier.fillMaxWidth(), label = { Text("Port") }, singleLine = true,
+                                shape = RoundedCornerShape(14.dp), colors = fieldColors())
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(),
+                                label = { Text("Username (اختیاری)") }, singleLine = true,
+                                shape = RoundedCornerShape(14.dp), colors = fieldColors())
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(),
+                                label = { Text("Password (اختیاری)") }, singleLine = true,
+                                shape = RoundedCornerShape(14.dp), colors = fieldColors())
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SecondaryButton(if (testing) "در حال تست…" else "تست اتصال") {
+                        if (!testing) {
+                            testing = true; testResult = null
+                            scope.launch {
+                                val cfg = com.cdm.pro.engine.ProxyConfig(
+                                    type, host.trim(), port.toIntOrNull() ?: 0, user.trim(), pass,
+                                )
+                                val r = com.cdm.pro.engine.ProxySupport.test(cfg)
+                                testing = false
+                                testResult = r.fold(
+                                    onSuccess = { "اتصال برقرار شد • ${faNum(it)} میلی‌ثانیه" },
+                                    onFailure = { "اتصال ناموفق: ${it.message ?: ""}" },
+                                )
+                            }
+                        }
+                    }
+                    testResult?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(it, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = type == "none" || (host.isNotBlank() && (port.toIntOrNull() ?: 0) > 0),
+                onClick = { onSave(type, host.trim(), port.toIntOrNull() ?: 0, user.trim(), pass) },
+            ) { Text("ذخیره", color = accent.primary, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف", color = CdmColors.TextSecondary)
+            }
+        },
+    )
 }
